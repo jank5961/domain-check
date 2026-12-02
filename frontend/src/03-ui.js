@@ -49,9 +49,10 @@ function renderSummary(domainsList) {
 
 // 渲染分组标签
 function renderGroupTags(groupsStr) {
-    if (!groupsStr) return '<span class="group-tag tag-ungrouped">未分组</span>';
-    const tags = groupsStr.split(',').map(g => g.trim()).filter(g => g).map(g =>
-        `<span class="group-tag">${g}</span>`
+    const groups = parseGroups(groupsStr);
+    if (groups.length === 0) return '<span class="group-tag tag-ungrouped">未分组</span>';
+    const tags = groups.map(g =>
+        `<span class="group-tag">${escapeGroupLabel(g)}</span>`
     ).join('');
     return `<span class="group-tags-container">${tags}</span>`;
 }
@@ -63,7 +64,7 @@ function renderGroupTabs() {
     const customGroups = new Set();
     
     allDomains.forEach(d => {
-        const groups = (d.groups || '').split(',').map(g => g.trim()).filter(g => g);
+        const groups = parseGroups(d.groups);
         groups.forEach(g => customGroups.add(g));
     });
 
@@ -74,7 +75,8 @@ function renderGroupTabs() {
 
     customGroups.forEach(g => {
         if (!existingGroups.includes(g)) {
-             html += `<button class="tab-btn ${currentGroup === g ? 'active' : ''}" data-group="${g}">${g}</button>`;
+             const label = escapeGroupLabel(g);
+             html += `<button class="tab-btn ${currentGroup === g ? 'active' : ''}" data-group="${label}">${label}</button>`;
         }
     });
 

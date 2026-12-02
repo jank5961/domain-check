@@ -108,11 +108,11 @@ function generateFormModal() {
                     <div class="autocomplete-dropdown" id="registerAccountDropdown"></div>
                 </div>
 
-                <label for="groups"><i class="fa fa-tags"></i> 分组 (可选)</label>
+                <label for="groupsInput"><i class="fa fa-tags"></i> 分组 (可选)</label>
                 <div class="groups-field">
                     <div class="groups-tag-list" id="groupsTagList"></div>
                     <div class="groups-input-wrap">
-                        <input type="text" id="groupsInput" placeholder="输入分组名称或选择已有分组" autocomplete="off">
+                        <input type="text" id="groupsInput" placeholder="输入或选择分组，直接保存即可" autocomplete="off">
                         <i class="fas fa-chevron-down groups-arrow"></i>
                         <div class="autocomplete-dropdown" id="groupsDropdown"></div>
                     </div>
@@ -155,7 +155,7 @@ export function HTML_TEMPLATE(siteName, siteIcon, bgimgURL, githubURL, blogURL, 
     const headerHTML = isAdmin ? generateAdminHeader(siteName) : generatePublicHeader(siteName);
     const formModal = isAdmin ? generateFormModal() : '';
     // 公开页面：将服务端脱敏后的域名数据嵌入 HTML（避免前端调用 API 暴露敏感数据）
-    const initialDomainsJSON = initialDomains ? JSON.stringify(initialDomains) : 'null';
+    const initialDomainsJSON = initialDomains ? JSON.stringify(initialDomains).replace(/</g, '\\u003c') : 'null';
     
     return `
 <!DOCTYPE html>

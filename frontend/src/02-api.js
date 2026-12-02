@@ -229,7 +229,8 @@ async function submitDomainForm(e) {
         system: document.getElementById('system').value,
         systemURL: document.getElementById('systemURL').value,
         registerAccount: document.getElementById('registerAccount').value,
-        groups: document.getElementById('groups').value,
+        groups: parseGroups([document.getElementById('groups').value,
+            ...parseGroupInput(document.getElementById('groupsInput').value)]).join(', '),
         renewalPeriod: document.getElementById('renewalPeriod').value ? parseInt(document.getElementById('renewalPeriod').value) : null,
         renewalUnit: document.getElementById('renewalUnit').value || null,
     };

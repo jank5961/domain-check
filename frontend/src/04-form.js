@@ -135,7 +135,7 @@ function updateFormRequiredStatus(domainValue) {
 function getAllExistingGroups() {
     const groups = new Set();
     allDomains.forEach(d => {
-        (d.groups || '').split(',').map(g => g.trim()).filter(g => g).forEach(g => groups.add(g));
+        parseGroups(d.groups).forEach(g => groups.add(g));
     });
     return Array.from(groups).sort();
 }
@@ -162,17 +162,21 @@ function addGroupTag(name) {
     const tag = document.createElement('span');
     tag.className = 'group-tag';
     tag.dataset.group = name;
-    tag.innerHTML = `${name}<span class="group-tag-remove" data-group="${name}">&times;</span>`;
+    tag.textContent = name;
+    const remove = document.createElement('span');
+    remove.className = 'group-tag-remove';
+    remove.textContent = '×';
+    remove.addEventListener('click', () => removeGroupTag(name));
+    tag.append(remove);
     tagList.appendChild(tag);
 
-    tag.querySelector('.group-tag-remove').addEventListener('click', () => removeGroupTag(name));
     tagList.classList.add('has-tags');
     updateGroupsHiddenInput();
 }
 
 // 删除一个分组标签
 function removeGroupTag(name) {
-    const tag = document.querySelector(`#groupsTagList .group-tag[data-group="${name}"]`);
+    const tag = Array.from(document.querySelectorAll('#groupsTagList .group-tag')).find(item => item.dataset.group === name);
     if (tag) tag.remove();
     const tagList = document.getElementById('groupsTagList');
     if (!tagList.querySelector('.group-tag')) tagList.classList.remove('has-tags');
@@ -184,9 +188,7 @@ function initGroupsTags(groupsStr) {
     const tagList = document.getElementById('groupsTagList');
     tagList.innerHTML = '';
     tagList.classList.remove('has-tags');
-    if (groupsStr) {
-        groupsStr.split(',').map(g => g.trim()).filter(g => g).forEach(g => addGroupTag(g));
-    }
+    parseGroups(groupsStr).forEach(addGroupTag);
     updateGroupsHiddenInput();
 }
 
@@ -204,9 +206,13 @@ function showGroupsDropdown(filter) {
         return;
     }
 
-    dropdown.innerHTML = filtered.map(g =>
-        `<div class="autocomplete-dropdown-item" data-group="${g}">${g}</div>`
-    ).join('');
+    dropdown.replaceChildren(...filtered.map(group => {
+        const option = document.createElement('div');
+        option.className = 'autocomplete-dropdown-item';
+        option.dataset.group = group;
+        option.textContent = group;
+        return option;
+    }));
     dropdown.style.display = 'block';
 }
 

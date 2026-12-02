@@ -3,7 +3,7 @@
 function applyFiltersAndSearch() {
     const commonFilters = (domain) => {
         // 分组过滤
-        const domainGroups = (domain.groups || '').split(',').map(g => g.trim()).filter(g => g);
+        const domainGroups = parseGroups(domain.groups);
         const domainLevel = getDomainLevel(domain.domain);
         let groupMatch = true;
 
@@ -21,11 +21,12 @@ function applyFiltersAndSearch() {
         // 搜索过滤
         const searchTerm = currentSearchTerm.toLowerCase();
         if (searchTerm) {
+            const groupText = typeof domain.groups === 'string' ? domain.groups : domainGroups.join(', ');
             return (
                 domain.domain.toLowerCase().includes(searchTerm) || // 域名
                 (domain.system || '').toLowerCase().includes(searchTerm) || // 注册商
                 (domain.registerAccount || '').toLowerCase().includes(searchTerm) || // 注册账号
-                (domain.groups || '').toLowerCase().includes(searchTerm) // 分组
+                groupText.toLowerCase().includes(searchTerm) // 分组
             );
         }
         return true;

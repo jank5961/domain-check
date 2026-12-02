@@ -1,5 +1,20 @@
 // 01-utils.js — 工具函数
 
+function parseGroups(value) {
+    const entries = Array.isArray(value) ? value : [value];
+    return [...new Set(entries.flatMap(entry => typeof entry === 'string'
+        ? entry.split(',').map(group => group.trim()).filter(Boolean)
+        : []))];
+}
+
+function parseGroupInput(value) {
+    return parseGroups(value.replace(/[，\r\n]+/g, ','));
+}
+
+function escapeGroupLabel(value) {
+    return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+}
+
 // 格式化日期为 YYYY-MM-DD
 function formatDate(date) {
     const d = new Date(date);

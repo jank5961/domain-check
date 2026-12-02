@@ -60,25 +60,15 @@ window.addEventListener('load', async () => {
                 showGroupsDropdown(e.target.value);
             });
             groupsInput.addEventListener('keydown', (e) => {
-                if (e.key === ' ' || e.key === ',') {
+                if (e.isComposing || e.keyCode === 229) return;
+                if ([' ', ',', '，', 'Enter'].includes(e.key)) {
+                    const pendingGroups = parseGroupInput(groupsInput.value);
+                    if (e.key === 'Enter' && pendingGroups.length === 0) return;
                     e.preventDefault();
-                    const val = e.target.value.replace(/,/g, '').trim();
-                    if (val) {
-                        addGroupTag(val);
-                        e.target.value = '';
-                        hideGroupsDropdown();
-                    }
-                }
-                if (e.key === 'Enter') {
-                    const val = e.target.value.trim();
-                    if (val) {
-                        e.preventDefault();
-                        addGroupTag(val);
-                        e.target.value = '';
-                        hideGroupsDropdown();
-                    }
-                }
-                if (e.key === 'Backspace' && !e.target.value) {
+                    pendingGroups.forEach(addGroupTag);
+                    groupsInput.value = '';
+                    hideGroupsDropdown();
+                } else if (e.key === 'Backspace' && !groupsInput.value) {
                     const tags = getCurrentGroupTags();
                     if (tags.length > 0) removeGroupTag(tags[tags.length - 1]);
                 }

@@ -15,6 +15,21 @@ let lastOperatedDomain = null; // 存储最近操作的域名，用于临时置�
 
 // 01-utils.js — 工具函数
 
+function parseGroups(value) {
+    const entries = Array.isArray(value) ? value : [value];
+    return [...new Set(entries.flatMap(entry => typeof entry === 'string'
+        ? entry.split(',').map(group => group.trim()).filter(Boolean)
+        : []))];
+}
+
+function parseGroupInput(value) {
+    return parseGroups(value.replace(/[，\\r\\n]+/g, ','));
+}
+
+function escapeGroupLabel(value) {
+    return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+}
+
 // 格式化日期为 YYYY-MM-DD
 function formatDate(date) {
     const d = new Date(date);
@@ -419,7 +434,8 @@ async function submitDomainForm(e) {
         system: document.getElementById('system').value,
         systemURL: document.getElementById('systemURL').value,
         registerAccount: document.getElementById('registerAccount').value,
-        groups: document.getElementById('groups').value,
+        groups: parseGroups([document.getElementById('groups').value,
+            ...parseGroupInput(document.getElementById('groupsInput').value)]).join(', '),
         renewalPeriod: document.getElementById('renewalPeriod').value ? parseInt(document.getElementById('renewalPeriod').value) : null,
         renewalUnit: document.getElementById('renewalUnit').value || null,
     };
@@ -542,9 +558,10 @@ function renderSummary(domainsList) {
 
 // 渲染分组标签
 function renderGroupTags(groupsStr) {
-    if (!groupsStr) return '<span class="group-tag tag-ungrouped">未分组</span>';
-    const tags = groupsStr.split(',').map(g => g.trim()).filter(g => g).map(g =>
-        \`<span class="group-tag">\${g}</span>\`
+    const groups = parseGroups(groupsStr);
+    if (groups.length === 0) return '<span class="group-tag tag-ungrouped">未分组</span>';
+    const tags = groups.map(g =>
+        \`<span class="group-tag">\${escapeGroupLabel(g)}</span>\`
     ).join('');
     return \`<span class="group-tags-container">\${tags}</span>\`;
 }
@@ -556,7 +573,7 @@ function renderGroupTabs() {
     const customGroups = new Set();
     
     allDomains.forEach(d => {
-        const groups = (d.groups || '').split(',').map(g => g.trim()).filter(g => g);
+        const groups = parseGroups(d.groups);
         groups.forEach(g => customGroups.add(g));
     });
 
@@ -567,7 +584,8 @@ function renderGroupTabs() {
 
     customGroups.forEach(g => {
         if (!existingGroups.includes(g)) {
-             html += \`<button class="tab-btn \${currentGroup === g ? 'active' : ''}" data-group="\${g}">\${g}</button>\`;
+             const label = escapeGroupLabel(g);
+             html += \`<button class="tab-btn \${currentGroup === g ? 'active' : ''}" data-group="\${label}">\${label}</button>\`;
         }
     });
 
@@ -883,7 +901,7 @@ function updateFormRequiredStatus(domainValue) {
 function getAllExistingGroups() {
     const groups = new Set();
     allDomains.forEach(d => {
-        (d.groups || '').split(',').map(g => g.trim()).filter(g => g).forEach(g => groups.add(g));
+        parseGroups(d.groups).forEach(g => groups.add(g));
     });
     return Array.from(groups).sort();
 }
@@ -910,17 +928,21 @@ function addGroupTag(name) {
     const tag = document.createElement('span');
     tag.className = 'group-tag';
     tag.dataset.group = name;
-    tag.innerHTML = \`\${name}<span class="group-tag-remove" data-group="\${name}">&times;</span>\`;
+    tag.textContent = name;
+    const remove = document.createElement('span');
+    remove.className = 'group-tag-remove';
+    remove.textContent = '×';
+    remove.addEventListener('click', () => removeGroupTag(name));
+    tag.append(remove);
     tagList.appendChild(tag);
 
-    tag.querySelector('.group-tag-remove').addEventListener('click', () => removeGroupTag(name));
     tagList.classList.add('has-tags');
     updateGroupsHiddenInput();
 }
 
 // 删除一个分组标签
 function removeGroupTag(name) {
-    const tag = document.querySelector(\`#groupsTagList .group-tag[data-group="\${name}"]\`);
+    const tag = Array.from(document.querySelectorAll('#groupsTagList .group-tag')).find(item => item.dataset.group === name);
     if (tag) tag.remove();
     const tagList = document.getElementById('groupsTagList');
     if (!tagList.querySelector('.group-tag')) tagList.classList.remove('has-tags');
@@ -932,9 +954,7 @@ function initGroupsTags(groupsStr) {
     const tagList = document.getElementById('groupsTagList');
     tagList.innerHTML = '';
     tagList.classList.remove('has-tags');
-    if (groupsStr) {
-        groupsStr.split(',').map(g => g.trim()).filter(g => g).forEach(g => addGroupTag(g));
-    }
+    parseGroups(groupsStr).forEach(addGroupTag);
     updateGroupsHiddenInput();
 }
 
@@ -952,9 +972,13 @@ function showGroupsDropdown(filter) {
         return;
     }
 
-    dropdown.innerHTML = filtered.map(g =>
-        \`<div class="autocomplete-dropdown-item" data-group="\${g}">\${g}</div>\`
-    ).join('');
+    dropdown.replaceChildren(...filtered.map(group => {
+        const option = document.createElement('div');
+        option.className = 'autocomplete-dropdown-item';
+        option.dataset.group = group;
+        option.textContent = group;
+        return option;
+    }));
     dropdown.style.display = 'block';
 }
 
@@ -1322,7 +1346,7 @@ function initBatchAdd() {
 function applyFiltersAndSearch() {
     const commonFilters = (domain) => {
         // 分组过滤
-        const domainGroups = (domain.groups || '').split(',').map(g => g.trim()).filter(g => g);
+        const domainGroups = parseGroups(domain.groups);
         const domainLevel = getDomainLevel(domain.domain);
         let groupMatch = true;
 
@@ -1340,11 +1364,12 @@ function applyFiltersAndSearch() {
         // 搜索过滤
         const searchTerm = currentSearchTerm.toLowerCase();
         if (searchTerm) {
+            const groupText = typeof domain.groups === 'string' ? domain.groups : domainGroups.join(', ');
             return (
                 domain.domain.toLowerCase().includes(searchTerm) || // 域名
                 (domain.system || '').toLowerCase().includes(searchTerm) || // 注册商
                 (domain.registerAccount || '').toLowerCase().includes(searchTerm) || // 注册账号
-                (domain.groups || '').toLowerCase().includes(searchTerm) // 分组
+                groupText.toLowerCase().includes(searchTerm) // 分组
             );
         }
         return true;
@@ -1485,25 +1510,15 @@ window.addEventListener('load', async () => {
                 showGroupsDropdown(e.target.value);
             });
             groupsInput.addEventListener('keydown', (e) => {
-                if (e.key === ' ' || e.key === ',') {
+                if (e.isComposing || e.keyCode === 229) return;
+                if ([' ', ',', '，', 'Enter'].includes(e.key)) {
+                    const pendingGroups = parseGroupInput(groupsInput.value);
+                    if (e.key === 'Enter' && pendingGroups.length === 0) return;
                     e.preventDefault();
-                    const val = e.target.value.replace(/,/g, '').trim();
-                    if (val) {
-                        addGroupTag(val);
-                        e.target.value = '';
-                        hideGroupsDropdown();
-                    }
-                }
-                if (e.key === 'Enter') {
-                    const val = e.target.value.trim();
-                    if (val) {
-                        e.preventDefault();
-                        addGroupTag(val);
-                        e.target.value = '';
-                        hideGroupsDropdown();
-                    }
-                }
-                if (e.key === 'Backspace' && !e.target.value) {
+                    pendingGroups.forEach(addGroupTag);
+                    groupsInput.value = '';
+                    hideGroupsDropdown();
+                } else if (e.key === 'Backspace' && !groupsInput.value) {
                     const tags = getCurrentGroupTags();
                     if (tags.length > 0) removeGroupTag(tags[tags.length - 1]);
                 }
