@@ -52,6 +52,24 @@ test('batch save skips duplicates and keeps going after a failed save', async ()
     assert.deepEqual(records.map(record => record.status), ['existing', 'failed', 'failed', 'saved', 'manual']);
 });
 
+test('L53 subdomains get a management link while dates remain manual', async () => {
+    const calls = [];
+    const context = vm.createContext({ URL, AbortSignal, DOMAINS_API: '/api/domains', fetch: async url => {
+        calls.push(url);
+        return Response.json([]);
+    } });
+    vm.runInContext(read('frontend/src/01-utils.js') + '\n' + read('frontend/src/09-batch-add.js'), context);
+    const [l53, unknown] = await context.previewBatchDomains('demo.ggff.net\ndemo.example.net');
+    assert.deepEqual(calls, ['/api/domains']);
+    assert.equal(l53.system, 'L53');
+    assert.equal(l53.systemURL, 'https://customer.l53.net/');
+    assert.equal(l53.registrationDate, undefined);
+    assert.equal(l53.expirationDate, undefined);
+    assert.equal(l53.status, 'manual');
+    assert.equal(context.canSaveBatchDomain(l53), false);
+    assert.equal(unknown.system, undefined);
+});
+
 test('cancelling the preview aborts active lookups and prevents the next group', async () => {
     const controller = new AbortController();
     let lookups = 0;

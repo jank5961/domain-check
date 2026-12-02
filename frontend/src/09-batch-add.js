@@ -43,6 +43,11 @@ async function previewBatchDomains(input, onProgress = () => {}, signal) {
         } else if (!isPrimaryDomain(domain)) {
             row.needsRegistrationDate = true;
             row.message = '请手动填写';
+            if (domain.slice(domain.indexOf('.') + 1) === 'ggff.net') {
+                row.system = 'L53';
+                row.systemURL = 'https://customer.l53.net/';
+                row.message = '请按 L53 订单填写日期';
+            }
         } else {
             try {
                 const lookup = await fetch(`/api/whois/${encodeURIComponent(domain)}`, { signal: requestSignal() });
