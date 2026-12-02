@@ -16,7 +16,7 @@ const MODULES = [
     '03-ui.js',
     '04-form.js',
     '08-renewal.js',
-    '09-batch-add.js',
+    '10-cf-check.js',
     '05-filters.js',
     '06-init.js',
 ];

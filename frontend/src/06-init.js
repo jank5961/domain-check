@@ -7,22 +7,39 @@ window.addEventListener('load', async () => {
     if (IS_ADMIN) {
         // 管理模式：绑定管理按钮事件
         document.getElementById('addDomainBtn').addEventListener('click', () => openDomainForm());
-        initBatchAdd();
-        document.getElementById('exportDataBtn').addEventListener('click', exportData);
-        document.getElementById('importDataBtn').addEventListener('click', importData);
-
-        // 全选按钮：勾选/取消当前页面所有可见卡片
-        document.getElementById('selectAllBtn').addEventListener('click', () => {
-            const checkboxes = document.querySelectorAll('#domainList .card-checkbox');
-            const allChecked = Array.from(checkboxes).every(cb => cb.checked);
-            checkboxes.forEach(cb => cb.checked = !allChecked);
+        initBatchGroupForm();
+        initCfCheck();
+        const excludedGroupFilter = document.getElementById('excludedGroupFilter');
+        const moreActions = document.getElementById('adminMoreActions');
+        document.getElementById('excludedGroupOptions').addEventListener('change', handleExcludedGroupChange);
+        document.getElementById('clearExcludedGroups').addEventListener('click', clearExcludedGroups);
+        for (const menu of [excludedGroupFilter, moreActions]) {
+            document.addEventListener('click', event => {
+                if (menu.open && !menu.contains(event.target)) menu.open = false;
+            });
+            menu.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || !menu.open) return;
+                event.preventDefault();
+                menu.open = false;
+                menu.querySelector('summary').focus();
+            });
+        }
+        document.getElementById('exportDataBtn').addEventListener('click', () => {
+            moreActions.open = false;
+            exportData();
+        });
+        document.getElementById('importDataBtn').addEventListener('click', () => {
+            moreActions.open = false;
+            importData();
+        });
+        document.getElementById('selectAllBtn').addEventListener('click', toggleVisibleDomainSelection);
+        document.getElementById('domainList').addEventListener('change', event => {
+            if (event.target.classList.contains('card-checkbox')) updateDomainSelectionControls();
         });
 
         // 批量删除按钮
         document.getElementById('batchDeleteBtn').addEventListener('click', () => {
-            const checked = document.querySelectorAll('#domainList .card-checkbox:checked');
-            const domains = Array.from(checked).map(cb => cb.dataset.domain);
-            batchDeleteDomains(domains);
+            batchDeleteDomains(getSelectedDomains());
         });
 
         // 退出登录按钮

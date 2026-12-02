@@ -201,6 +201,44 @@ async function handleDeleteDomain(request, env) {
     }
 }
 
+async function addGroupToDomains(request, env) {
+    const data = await request.json().catch(() => null);
+    const group = typeof data?.group === 'string' ? data.group.trim() : '';
+    if (!group || /[,\r\n]/.test(group) || !Array.isArray(data.domains)
+        || data.domains.some(domain => typeof domain !== 'string' || !domain.trim())) {
+        return Response.json({ error: '请勾选域名并输入一个分组名称。' }, { status: 400 });
+    }
+
+    // 每个域名最多需要一次 KV 读取和一次写入。
+    const domains = [...new Set(data.domains.map(domain => domain.trim()))];
+    if (domains.length === 0 || domains.length > 20) {
+        return Response.json({ error: '每次请选择 1 到 20 个域名。' }, { status: 400 });
+    }
+
+    const results = await Promise.allSettled(domains.map(async domain => {
+        const key = DOMAIN_KEY_PREFIX + domain;
+        const record = await env.DOMAIN_KV.get(key, { type: 'json' });
+        if (!record) return null;
+
+        const entries = Array.isArray(record.groups) ? record.groups : [record.groups];
+        const groups = entries.filter(entry => typeof entry === 'string')
+            .flatMap(entry => entry.split(',')).map(entry => entry.trim()).filter(Boolean);
+        if (groups.includes(group)) return { domain, groups: record.groups, changed: false };
+
+        const updatedGroups = [...new Set([...groups, group])].join(', ');
+        await env.DOMAIN_KV.put(key, JSON.stringify({ ...record, groups: updatedGroups }));
+        return { domain, groups: updatedGroups, changed: true };
+    }));
+
+    const updated = [];
+    const failed = [];
+    results.forEach((result, index) => {
+        if (result.status === 'fulfilled' && result.value) updated.push(result.value);
+        else failed.push(domains[index]);
+    });
+    return Response.json({ updated, failed });
+}
+
 // 续费域名处理: PATCH /api/domains
 async function handlePatchDomain(request, env) {
     let data;
@@ -313,8 +351,9 @@ export async function onRequest(context) {
             return handleDeleteDomain(request, env);
         }
 
-        // 续费域名 PATCH 路由处理
+        // 分组和续费 PATCH 路由处理
         if (request.method === 'PATCH') {
+            if (new URL(request.url).searchParams.get('action') === 'addGroup') return addGroupToDomains(request, env);
             return handlePatchDomain(request, env);
         }
 

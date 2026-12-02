@@ -47,14 +47,17 @@ function generateAdminHeader(siteName) {
     <div class="header">
         <h1 id="siteTitle"><i class="fas fa-clock"></i> ${siteName}</h1>
         <div class="action-buttons">
-            <button id="addDomainBtn" class="action-btn add-btn"><i class="fas fa-plus"></i> 添加</button>
-            <button id="batchAddBtn" class="action-btn add-btn">批量添加</button>
-            <button id="selectAllBtn" class="action-btn select-btn"><i class="fas fa-check-square"></i> 全选</button>
-            <button id="batchDeleteBtn" class="action-btn del-btn"><i class="fas fa-trash"></i> 删除</button>
-            <button id="exportDataBtn" class="action-btn export-btn"><i class="fas fa-download"></i> 导出</button>
-            <button id="importDataBtn" class="action-btn import-btn"><i class="fas fa-upload"></i> 导入</button>
-            <input type="file" id="importFileInput" accept=".json" style="display: none;">
-            <button id="logoutBtn" class="action-btn logout-btn"><i class="fas fa-sign-out-alt"></i> 退出</button>
+            <button id="addDomainBtn" class="action-btn add-btn"><i class="fas fa-plus"></i> 添加域名</button>
+            <button id="cfCheckBtn" class="action-btn secondary-btn">CF 接入预检</button>
+            <details id="adminMoreActions" class="admin-more-actions">
+                <summary class="action-btn secondary-btn">更多</summary>
+                <div class="admin-more-menu">
+                    <button id="exportDataBtn" type="button"><i class="fas fa-download"></i> 导出备份</button>
+                    <button id="importDataBtn" type="button"><i class="fas fa-upload"></i> 导入备份</button>
+                    <button id="logoutBtn" type="button"><i class="fas fa-sign-out-alt"></i> 退出登录</button>
+                </div>
+            </details>
+            <input type="file" id="importFileInput" accept=".json" hidden>
         </div>
     </div>`;
 }
@@ -125,26 +128,33 @@ function generateFormModal() {
     </div>`;
 }
 
-function generateBatchAddDialog() {
+function generateBatchGroupDialog() {
     return `
-    <dialog id="batchAddDialog" aria-labelledby="batchAddTitle">
-        <h2 id="batchAddTitle">批量添加域名</h2>
-        <label for="batchDomainInput">域名清单，每行一个</label>
-        <textarea id="batchDomainInput" rows="5" placeholder="example.com&#10;example.net"></textarea>
-        <button type="button" id="batchPreviewBtn" class="action-btn add-btn">查询并预览</button>
-        <div id="batchRegistrarTools" hidden>
-            <label for="batchRegistrar">注册商</label>
-            <input id="batchRegistrar" type="text" list="batchRegistrars">
-            <datalist id="batchRegistrars"></datalist>
-            <label for="batchRegistrarURL">续费入口</label>
-            <input id="batchRegistrarURL" type="url" placeholder="https://">
-            <button type="button" id="batchApplyURL" class="action-btn add-btn">应用到同注册商域名</button>
-        </div>
-        <p id="batchStatus" role="status"></p>
-        <div id="batchResults"></div>
+    <dialog id="batchGroupDialog" aria-labelledby="batchGroupTitle" aria-describedby="batchGroupCount">
+        <h2 id="batchGroupTitle">批量添加分组</h2>
+        <p id="batchGroupCount"></p>
+        <form id="batchGroupForm">
+            <label for="batchGroupName">分组名称</label>
+            <input id="batchGroupName" type="text" list="batchGroupOptions" required autofocus autocomplete="off">
+            <datalist id="batchGroupOptions"></datalist>
+            <p id="batchGroupStatus" role="status" hidden></p>
+            <div class="batch-actions">
+                <button type="button" id="batchGroupCancel" class="action-btn select-btn">关闭</button>
+                <button type="submit" id="batchGroupSave" class="action-btn add-btn">添加分组</button>
+            </div>
+        </form>
+    </dialog>`;
+}
+
+function generateCfCheckDialog() {
+    return `
+    <dialog id="cfCheckDialog" aria-labelledby="cfCheckTitle">
+        <h2 id="cfCheckTitle">Cloudflare 接入预检</h2>
+        <p>根据 <a href="https://publicsuffix.org/list/" target="_blank" rel="noopener">官方 PSL</a> 和公开 DNS 初筛。Cloudflare 最终能否接入以后台结果为准。</p>
+        <p id="cfCheckStatus" role="status"></p>
+        <div id="cfCheckResults"></div>
         <div class="batch-actions">
-            <button type="button" id="batchCloseBtn" class="action-btn select-btn">关闭</button>
-            <button type="button" id="batchSaveBtn" class="action-btn add-btn" disabled>保存可添加域名</button>
+            <button type="button" id="cfCheckClose" class="action-btn select-btn">关闭</button>
         </div>
     </dialog>`;
 }
@@ -182,7 +192,8 @@ export function HTML_TEMPLATE(siteName, siteIcon, bgimgURL, githubURL, blogURL, 
     ${headerHTML}
 
     ${formModal}
-    ${isAdmin ? generateBatchAddDialog() : ''}
+    ${isAdmin ? generateBatchGroupDialog() : ''}
+    ${isAdmin ? generateCfCheckDialog() : ''}
 
     <!-- 续费弹窗（复用 toast 样式） -->
     <div id="renewOverlay" class="toast-overlay" style="display:none;">
@@ -215,12 +226,29 @@ export function HTML_TEMPLATE(siteName, siteIcon, bgimgURL, githubURL, blogURL, 
             <button class="tab-btn" data-group="二级域名">二级域名</button>
             <button class="tab-btn" data-group="未分组">未分组</button>
         </div>
+        ${isAdmin ? `<details id="excludedGroupFilter" class="group-exclusion-control">
+            <summary>排除分组<span id="excludedGroupCount" aria-live="polite"></span></summary>
+            <div class="group-exclusion-menu">
+                <div id="excludedGroupOptions" class="group-exclusion-options"></div>
+                <button type="button" id="clearExcludedGroups" class="tab-btn" disabled>清空排除</button>
+            </div>
+        </details>` : ''}
         <div class="search-container">
             <i class="fas fa-search"></i>
             <input type="text" id="searchBox" placeholder="支持全文模糊搜索">
         </div>
     </div>
 
+    ${isAdmin ? `<div id="selectionActions" class="selection-actions">
+        <div class="selection-scope">
+            <button id="selectAllBtn" class="action-btn secondary-btn" disabled>本页全选</button>
+            <span id="selectionCount" role="status">本页已选 0 项</span>
+        </div>
+        <div class="selection-commands">
+            <button id="batchGroupBtn" class="action-btn secondary-btn" disabled>批量分组</button>
+            <button id="batchDeleteBtn" class="action-btn del-btn" disabled><i class="fas fa-trash"></i> 删除所选</button>
+        </div>
+    </div>` : ''}
     <div id="domainList" class="domain-grid"></div>
     <div id="pagination" class="pagination"></div>
     <div id="footer">${footerHTML}</div>

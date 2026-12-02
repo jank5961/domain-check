@@ -81,6 +81,24 @@ function renderGroupTabs() {
     });
 
     tabsEl.innerHTML = html;
+
+    const excludeOptions = document.getElementById('excludedGroupOptions');
+    if (excludeOptions) {
+        for (const group of currentExcludedGroups) {
+            if (!customGroups.has(group)) currentExcludedGroups.delete(group);
+        }
+        excludeOptions.innerHTML = [...customGroups].sort((a, b) => a.localeCompare(b)).map(group => {
+            const label = escapeGroupLabel(group);
+            return `<label><input type="checkbox" value="${label}" ${currentExcludedGroups.has(group) ? 'checked' : ''}> <span>${label}</span></label>`;
+        }).join('') || '<p>暂无可排除的分组</p>';
+        updateExcludedGroupControls();
+    }
+}
+
+function updateExcludedGroupControls() {
+    const count = currentExcludedGroups.size;
+    document.getElementById('excludedGroupCount').textContent = count ? `（${count}）` : '';
+    document.getElementById('clearExcludedGroups').disabled = !count;
 }
 
 // 生成单个域名卡片的 HTML
@@ -117,7 +135,7 @@ function createDomainCard(info) {
     const displayDomain = IS_ADMIN ? info.domain : maskDomain(info.domain);
     const displayAccount = IS_ADMIN ? (info.registerAccount || 'N/A') : (info.registerAccount ? maskAccount(info.registerAccount) : 'N/A');
     const domainClass = IS_ADMIN ? 'card-domain' : 'card-domain-masked';
-    const checkboxHTML = IS_ADMIN ? `<input type="checkbox" class="card-checkbox" data-domain="${info.domain}">` : '';
+    const checkboxHTML = IS_ADMIN ? `<input type="checkbox" class="card-checkbox" data-domain="${escapeGroupLabel(info.domain)}" aria-label="勾选 ${escapeGroupLabel(info.domain)}">` : '';
     const actionsHTML = IS_ADMIN ? `
         <div class="card-actions">
             ${checkboxHTML}
@@ -154,9 +172,27 @@ function createDomainCard(info) {
     `;
 }
 
+function updateDomainSelectionControls(checkboxes = Array.from(document.querySelectorAll('#domainList .card-checkbox'))) {
+    const count = checkboxes.filter(checkbox => checkbox.checked).length;
+    const selectAll = document.getElementById('selectAllBtn');
+    selectAll.textContent = count > 0 && count === checkboxes.length ? '取消全选' : '本页全选';
+    selectAll.disabled = checkboxes.length === 0;
+    document.getElementById('selectionCount').textContent = `本页已选 ${count} 项`;
+    document.getElementById('batchGroupBtn').disabled = count === 0;
+    document.getElementById('batchDeleteBtn').disabled = count === 0;
+}
+
+function toggleVisibleDomainSelection() {
+    const checkboxes = Array.from(document.querySelectorAll('#domainList .card-checkbox'));
+    const shouldSelect = checkboxes.some(checkbox => !checkbox.checked);
+    for (const checkbox of checkboxes) checkbox.checked = shouldSelect;
+    updateDomainSelectionControls(checkboxes);
+}
+
 // 渲染当前页的域名卡片
 function renderDomainCards() {
     const listEl = document.getElementById('domainList');
+    currentPage = Math.min(currentPage, Math.max(1, Math.ceil(currentFilteredDomains.length / ITEMS_PER_PAGE)));
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     const end = start + ITEMS_PER_PAGE;
     const domainsToRender = currentFilteredDomains.slice(start, end);
@@ -169,6 +205,7 @@ function renderDomainCards() {
 
     // 仅管理模式下绑定卡片交互事件
     if (IS_ADMIN) {
+        updateDomainSelectionControls();
         // 复制事件（点击域名复制）
         listEl.querySelectorAll('.card-domain').forEach(el => {
             el.addEventListener('click', (e) => {

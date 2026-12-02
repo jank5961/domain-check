@@ -4,6 +4,7 @@ function applyFiltersAndSearch() {
     const commonFilters = (domain) => {
         // 分组过滤
         const domainGroups = parseGroups(domain.groups);
+        if (domainGroups.some(group => currentExcludedGroups.has(group))) return false;
         const domainLevel = getDomainLevel(domain.domain);
         let groupMatch = true;
 
@@ -48,6 +49,23 @@ function applyFiltersAndSearch() {
     });
 
     renderDomainCards();
+}
+
+function handleExcludedGroupChange(event) {
+    const { type, value, checked } = event.target;
+    if (type !== 'checkbox') return;
+    if (checked) currentExcludedGroups.add(value);
+    else currentExcludedGroups.delete(value);
+    updateExcludedGroupControls();
+    currentPage = 1;
+    applyFiltersAndSearch();
+}
+
+function clearExcludedGroups() {
+    currentExcludedGroups.clear();
+    renderGroupTabs();
+    currentPage = 1;
+    applyFiltersAndSearch();
 }
 
 // 处理概览卡片点击事件

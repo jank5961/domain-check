@@ -140,6 +140,82 @@ function getAllExistingGroups() {
     return Array.from(groups).sort();
 }
 
+function getSelectedDomains() {
+    return Array.from(document.querySelectorAll('#domainList .card-checkbox:checked'), checkbox => checkbox.dataset.domain);
+}
+
+function initBatchGroupForm() {
+    const dialog = document.getElementById('batchGroupDialog');
+    const input = document.getElementById('batchGroupName');
+    const options = document.getElementById('batchGroupOptions');
+    const count = document.getElementById('batchGroupCount');
+    const status = document.getElementById('batchGroupStatus');
+    const close = document.getElementById('batchGroupCancel');
+    const save = document.getElementById('batchGroupSave');
+    let selectedDomains = [];
+
+    function updateCount() {
+        count.textContent = `将为 ${selectedDomains.length} 个域名添加分组。`;
+    }
+
+    function showStatus(message) {
+        status.textContent = message;
+        status.hidden = !message;
+    }
+
+    document.getElementById('batchGroupBtn').addEventListener('click', () => {
+        selectedDomains = getSelectedDomains();
+        if (selectedDomains.length === 0) {
+            showAlert('请先勾选要添加分组的域名。');
+            return;
+        }
+
+        options.replaceChildren(...getAllExistingGroups().map(group => {
+            const option = document.createElement('option');
+            option.value = group;
+            return option;
+        }));
+        input.value = '';
+        updateCount();
+        showStatus('');
+        dialog.showModal();
+    });
+
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (save.disabled) event.preventDefault(); });
+    document.getElementById('batchGroupForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const group = input.value.trim();
+        if (!group || /[,\r\n]/.test(group)) {
+            showStatus('请输入一个分组名称，名称中不能包含英文逗号。');
+            return;
+        }
+
+        input.disabled = close.disabled = save.disabled = true;
+        showStatus('正在保存分组…');
+        try {
+            const { updated, failed } = await batchAddDomainGroup(selectedDomains, group);
+            const changed = updated.filter(record => record.changed).length;
+            const alreadyInGroup = updated.length - changed;
+            const summary = `已为 ${changed} 个域名添加分组，另有 ${alreadyInGroup} 个已在该分组。`;
+
+            if (failed.length > 0) {
+                selectedDomains = failed;
+                updateCount();
+                showStatus(`${summary} 未能保存：${failed.join('、')}。可以重试。`);
+            } else {
+                dialog.close();
+                showSuccess(summary);
+            }
+        } catch (error) {
+            showStatus(error.message || '分组保存失败，请重试。');
+        } finally {
+            input.disabled = close.disabled = save.disabled = false;
+        }
+    });
+}
+
 // 获取当前已选标签
 function getCurrentGroupTags() {
     return Array.from(document.querySelectorAll('#groupsTagList .group-tag')).map(t => t.dataset.group);

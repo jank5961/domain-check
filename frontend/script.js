@@ -8,6 +8,7 @@ let allDomains = []; // 存储所有域名数据
 let currentFilteredDomains = []; // 存储当前过滤和搜索后的数据
 let currentPage = 1; // 默认显示第一页
 let currentGroup = '全部'; // 默认激活的分组
+const currentExcludedGroups = new Set(); // 管理页排除的分组
 let currentSearchTerm = ''; // 搜索框默认为空
 let currentStatusFilter = ''; // 概览信息卡默认为空
 let globalConfig = { daysThreshold: 30 }; // 默认30天内为将到期
@@ -322,6 +323,28 @@ async function renewDomain(domain, duration, unit) {
     }
 }
 
+async function batchAddDomainGroup(domains, group) {
+    const response = await fetch(\`\${DOMAINS_API}?action=addGroup\`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domains, group }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(result?.updated) || !Array.isArray(result?.failed)) {
+        throw new Error(result?.error || '分组保存失败，请检查登录状态后重试。');
+    }
+
+    if (result.updated.length > 0) {
+        const savedGroups = new Map(result.updated.map(record => [record.domain, record.groups]));
+        for (const record of allDomains) {
+            if (savedGroups.has(record.domain)) record.groups = savedGroups.get(record.domain);
+        }
+        renderGroupTabs();
+        applyFiltersAndSearch();
+    }
+    return result;
+}
+
 // 批量删除选中的域名
 async function batchDeleteDomains(domains) {
     if (!domains || domains.length === 0) {
@@ -426,8 +449,9 @@ async function submitDomainForm(e) {
     }
     
     const isPrimary = isPrimaryDomain(domainValue);
+    const originalDomain = document.getElementById('editOriginalDomain').value;
     let newDomainData = {
-        originalDomain: document.getElementById('editOriginalDomain').value || domainValue,
+        originalDomain: originalDomain || domainValue,
         domain: domainValue,
         registrationDate: document.getElementById('registrationDate').value,
         expirationDate: document.getElementById('expirationDate').value,
@@ -447,7 +471,7 @@ async function submitDomainForm(e) {
     }
 
     try {
-        const response = await fetch(DOMAINS_API, {
+        const response = await fetch(originalDomain ? DOMAINS_API : \`\${DOMAINS_API}?createOnly=1\`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(newDomainData),
@@ -460,8 +484,8 @@ async function submitDomainForm(e) {
         }
         
         if (response.status === 409) { throw new Error('域名已存在，请勿重复添加'); }
-        if (response.status === 422) { throw new Error(responseData.error || '信息不完整，请检查必填项'); }
-        if (!response.ok) { throw new Error(responseData.error || response.statusText || '保存失败'); }
+        if (response.status === 422) { throw new Error(responseData?.error || '信息不完整，请检查必填项'); }
+        if (!response.ok || responseData?.success !== true) { throw new Error(responseData?.error || '保存失败，请检查登录状态后重试。'); }
         
         modal.style.display = 'none';
         showSuccess(\`域名 \${newDomainData.domain} 保存成功！\`);
@@ -590,6 +614,24 @@ function renderGroupTabs() {
     });
 
     tabsEl.innerHTML = html;
+
+    const excludeOptions = document.getElementById('excludedGroupOptions');
+    if (excludeOptions) {
+        for (const group of currentExcludedGroups) {
+            if (!customGroups.has(group)) currentExcludedGroups.delete(group);
+        }
+        excludeOptions.innerHTML = [...customGroups].sort((a, b) => a.localeCompare(b)).map(group => {
+            const label = escapeGroupLabel(group);
+            return \`<label><input type="checkbox" value="\${label}" \${currentExcludedGroups.has(group) ? 'checked' : ''}> <span>\${label}</span></label>\`;
+        }).join('') || '<p>暂无可排除的分组</p>';
+        updateExcludedGroupControls();
+    }
+}
+
+function updateExcludedGroupControls() {
+    const count = currentExcludedGroups.size;
+    document.getElementById('excludedGroupCount').textContent = count ? \`（\${count}）\` : '';
+    document.getElementById('clearExcludedGroups').disabled = !count;
 }
 
 // 生成单个域名卡片的 HTML
@@ -626,7 +668,7 @@ function createDomainCard(info) {
     const displayDomain = IS_ADMIN ? info.domain : maskDomain(info.domain);
     const displayAccount = IS_ADMIN ? (info.registerAccount || 'N/A') : (info.registerAccount ? maskAccount(info.registerAccount) : 'N/A');
     const domainClass = IS_ADMIN ? 'card-domain' : 'card-domain-masked';
-    const checkboxHTML = IS_ADMIN ? \`<input type="checkbox" class="card-checkbox" data-domain="\${info.domain}">\` : '';
+    const checkboxHTML = IS_ADMIN ? \`<input type="checkbox" class="card-checkbox" data-domain="\${escapeGroupLabel(info.domain)}" aria-label="勾选 \${escapeGroupLabel(info.domain)}">\` : '';
     const actionsHTML = IS_ADMIN ? \`
         <div class="card-actions">
             \${checkboxHTML}
@@ -663,9 +705,27 @@ function createDomainCard(info) {
     \`;
 }
 
+function updateDomainSelectionControls(checkboxes = Array.from(document.querySelectorAll('#domainList .card-checkbox'))) {
+    const count = checkboxes.filter(checkbox => checkbox.checked).length;
+    const selectAll = document.getElementById('selectAllBtn');
+    selectAll.textContent = count > 0 && count === checkboxes.length ? '取消全选' : '本页全选';
+    selectAll.disabled = checkboxes.length === 0;
+    document.getElementById('selectionCount').textContent = \`本页已选 \${count} 项\`;
+    document.getElementById('batchGroupBtn').disabled = count === 0;
+    document.getElementById('batchDeleteBtn').disabled = count === 0;
+}
+
+function toggleVisibleDomainSelection() {
+    const checkboxes = Array.from(document.querySelectorAll('#domainList .card-checkbox'));
+    const shouldSelect = checkboxes.some(checkbox => !checkbox.checked);
+    for (const checkbox of checkboxes) checkbox.checked = shouldSelect;
+    updateDomainSelectionControls(checkboxes);
+}
+
 // 渲染当前页的域名卡片
 function renderDomainCards() {
     const listEl = document.getElementById('domainList');
+    currentPage = Math.min(currentPage, Math.max(1, Math.ceil(currentFilteredDomains.length / ITEMS_PER_PAGE)));
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     const end = start + ITEMS_PER_PAGE;
     const domainsToRender = currentFilteredDomains.slice(start, end);
@@ -678,6 +738,7 @@ function renderDomainCards() {
 
     // 仅管理模式下绑定卡片交互事件
     if (IS_ADMIN) {
+        updateDomainSelectionControls();
         // 复制事件（点击域名复制）
         listEl.querySelectorAll('.card-domain').forEach(el => {
             el.addEventListener('click', (e) => {
@@ -906,6 +967,82 @@ function getAllExistingGroups() {
     return Array.from(groups).sort();
 }
 
+function getSelectedDomains() {
+    return Array.from(document.querySelectorAll('#domainList .card-checkbox:checked'), checkbox => checkbox.dataset.domain);
+}
+
+function initBatchGroupForm() {
+    const dialog = document.getElementById('batchGroupDialog');
+    const input = document.getElementById('batchGroupName');
+    const options = document.getElementById('batchGroupOptions');
+    const count = document.getElementById('batchGroupCount');
+    const status = document.getElementById('batchGroupStatus');
+    const close = document.getElementById('batchGroupCancel');
+    const save = document.getElementById('batchGroupSave');
+    let selectedDomains = [];
+
+    function updateCount() {
+        count.textContent = \`将为 \${selectedDomains.length} 个域名添加分组。\`;
+    }
+
+    function showStatus(message) {
+        status.textContent = message;
+        status.hidden = !message;
+    }
+
+    document.getElementById('batchGroupBtn').addEventListener('click', () => {
+        selectedDomains = getSelectedDomains();
+        if (selectedDomains.length === 0) {
+            showAlert('请先勾选要添加分组的域名。');
+            return;
+        }
+
+        options.replaceChildren(...getAllExistingGroups().map(group => {
+            const option = document.createElement('option');
+            option.value = group;
+            return option;
+        }));
+        input.value = '';
+        updateCount();
+        showStatus('');
+        dialog.showModal();
+    });
+
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (save.disabled) event.preventDefault(); });
+    document.getElementById('batchGroupForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const group = input.value.trim();
+        if (!group || /[,\\r\\n]/.test(group)) {
+            showStatus('请输入一个分组名称，名称中不能包含英文逗号。');
+            return;
+        }
+
+        input.disabled = close.disabled = save.disabled = true;
+        showStatus('正在保存分组…');
+        try {
+            const { updated, failed } = await batchAddDomainGroup(selectedDomains, group);
+            const changed = updated.filter(record => record.changed).length;
+            const alreadyInGroup = updated.length - changed;
+            const summary = \`已为 \${changed} 个域名添加分组，另有 \${alreadyInGroup} 个已在该分组。\`;
+
+            if (failed.length > 0) {
+                selectedDomains = failed;
+                updateCount();
+                showStatus(\`\${summary} 未能保存：\${failed.join('、')}。可以重试。\`);
+            } else {
+                dialog.close();
+                showSuccess(summary);
+            }
+        } catch (error) {
+            showStatus(error.message || '分组保存失败，请重试。');
+        } finally {
+            input.disabled = close.disabled = save.disabled = false;
+        }
+    });
+}
+
 // 获取当前已选标签
 function getCurrentGroupTags() {
     return Array.from(document.querySelectorAll('#groupsTagList .group-tag')).map(t => t.dataset.group);
@@ -1096,249 +1233,158 @@ async function submitRenew() {
     }
 }
 
-// 09-batch-add.js — 管理页批量添加
-function batchDate(value) {
-    const date = String(value || '').match(/^\\d{4}-\\d{2}-\\d{2}(?=$|T)/)?.[0];
-    if (!date) return '';
-    const timestamp = Date.parse(date);
-    return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date ? date : '';
-}
-
-function batchWebURL(value) {
+function cfDomainToAscii(value) {
+    if (!/^[\\p{L}\\p{M}\\p{N}.\\-\\u3002\\uff0e\\uff61]+$/u.test(value)) return null;
     try {
-        const url = new URL(value);
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || /["'<>]/.test(url.href)) return '';
-        return url.href;
+        const hostname = new URL(\`https://\${value}\`).hostname.replace(/\\.$/, '').toLowerCase();
+        const labels = hostname.split('.');
+        return hostname.length <= 253 && !/^\\d+$/.test(labels.at(-1))
+            && labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? hostname : null;
     } catch {
-        return '';
+        return null;
     }
 }
 
-function canSaveBatchDomain(row) {
-    return ['ready', 'manual', 'failed'].includes(row.status)
-        && Boolean(batchDate(row.expirationDate) && (!row.registrationDate || batchDate(row.registrationDate))
-            && (!row.needsRegistrationDate || row.registrationDate)
-            && row.system?.trim() && !/[<>"']/.test(row.system) && batchWebURL(row.systemURL));
+function parsePublicSuffixList(text) {
+    const rules = { exact: new Set(), wildcard: new Set(), exception: new Set() };
+    for (const line of text.split('\\n')) {
+        const entry = line.trim();
+        if (!entry || entry.startsWith('//')) continue;
+        const kind = entry.startsWith('!') ? 'exception' : entry.startsWith('*.') ? 'wildcard' : 'exact';
+        const rule = kind === 'exception' ? entry.slice(1) : kind === 'wildcard' ? entry.slice(2) : entry;
+        const normalized = /^[a-z0-9.-]+$/.test(rule) ? rule : cfDomainToAscii(rule);
+        if (normalized) rules[kind].add(normalized);
+    }
+    return rules;
 }
 
-async function previewBatchDomains(input, onProgress = () => {}, signal) {
-    const names = [...new Set(input.split(/\\r?\\n/).map(value => value.trim().toLowerCase()).filter(Boolean))];
-    const requestSignal = () => {
-        const timeout = AbortSignal.timeout(25000);
-        return signal ? AbortSignal.any([signal, timeout]) : timeout;
-    };
-    const response = await fetch(DOMAINS_API, { cache: 'no-store', signal: requestSignal() });
-    if (!response.ok || response.redirected) throw new Error('无法读取已有域名，请确认登录状态后重试。');
-    const existing = new Set((await response.json()).map(record => record.domain.toLowerCase()));
-    const results = [];
+function getPublicSuffix(domain, rules) {
+    const parts = domain.split('.');
+    let longest = null;
+    for (let index = 0; index < parts.length; index++) {
+        const tail = parts.slice(index).join('.');
+        const parent = parts.slice(index + 1).join('.');
+        if (rules.exception.has(tail)) return parent;
+        if (!longest && (rules.exact.has(tail) || rules.wildcard.has(parent))) longest = tail;
+    }
+    return longest;
+}
 
-    async function lookupDomain(domain) {
-        const row = { domain, status: 'manual' };
-        if (existing.has(domain)) {
-            row.status = 'existing';
-        } else if (!isValidDomainFormat(domain)) {
-            row.status = 'invalid';
-        } else if (!isPrimaryDomain(domain)) {
-            row.needsRegistrationDate = true;
-            row.message = '请手动填写';
-            if (domain.slice(domain.indexOf('.') + 1) === 'ggff.net') {
-                row.system = 'L53';
-                row.systemURL = 'https://customer.l53.net/';
-                row.message = '请按 L53 订单填写日期';
-            }
-        } else {
-            try {
-                const lookup = await fetch(\`/api/whois/\${encodeURIComponent(domain)}\`, { signal: requestSignal() });
-                if (!lookup.ok) throw new Error();
-                const { success, data } = await lookup.json();
-                if (!success || !data) throw new Error();
-                row.registrationDate = batchDate(data.creationDate);
-                row.expirationDate = batchDate(data.expiryDate);
-                row.system = data.registrar || '';
-                row.systemURL = batchWebURL(data.registrarUrl);
-                if (canSaveBatchDomain(row)) row.status = 'ready';
-            } catch {
-                row.message = '查询失败，请手动填写';
-            }
-        }
+async function precheckCloudflare(domains, signal, onProgress = () => {}) {
+    const response = await fetch('/api/cf-check/psl', { signal });
+    if (!response.ok || response.redirected) throw new Error('无法读取官方 PSL，请确认仍在登录状态后重试。');
+    const text = await response.text();
+    const rules = parsePublicSuffixList(text);
+    if (!rules.exact.has('com') || !rules.exact.has('net')) throw new Error('官方 PSL 内容异常，请稍后重试。');
+    const version = /^\\/\\/ VERSION:\\s*([^\\r\\n]+)/m.exec(text)?.[1]?.trim();
+    const candidates = new Map();
+
+    const results = [...new Set(domains)].map(input => {
+        const domain = cfDomainToAscii(input.trim());
+        if (!domain || !domain.includes('.')) return { domain: input, status: 'invalid' };
+        const suffix = getPublicSuffix(domain, rules);
+        if (!suffix) return { domain: input, status: 'unknown-suffix' };
+        const apex = domain === suffix ? null : domain.split('.').slice(-suffix.split('.').length - 1).join('.');
+        if (domain !== apex) return { domain: input, suffix, apex, status: 'not-apex' };
+
+        const row = { domain: input, suffix, apex, status: 'dns-error' };
+        if (!candidates.has(domain)) candidates.set(domain, []);
+        candidates.get(domain).push(row);
         return row;
-    }
+    });
 
-    const concurrency = 4;
-    for (let i = 0; i < names.length; i += concurrency) {
+    const names = [...candidates.keys()];
+    for (let index = 0; index < names.length; index += 12) {
         signal?.throwIfAborted();
-        onProgress(i, names.length);
-        results.push(...await Promise.all(names.slice(i, i + concurrency).map(lookupDomain)));
+        onProgress(index, names.length);
+        try {
+            const dnsResponse = await fetch('/api/cf-check/dns', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ domains: names.slice(index, index + 12) }), signal,
+            });
+            if (!dnsResponse.ok || dnsResponse.redirected) continue;
+            const { results: records } = await dnsResponse.json();
+            for (const answer of records) {
+                const { hasNS, hasSOA } = answer;
+                const status = hasNS === null || hasSOA === null ? 'dns-error' : hasNS && hasSOA ? 'candidate' : 'dns-missing';
+                for (const row of candidates.get(answer.domain) || []) Object.assign(row, { hasNS, hasSOA, status });
+            }
+        } catch (error) {
+            if (signal?.aborted) throw error;
+        }
     }
     signal?.throwIfAborted();
-    return results;
+    return { results, version };
 }
 
-async function saveBatchDomains(records, onProgress = () => {}) {
-    const pending = records.filter(canSaveBatchDomain);
-    for (const [index, row] of pending.entries()) {
-        onProgress(index + 1, pending.length);
+function initCfCheck() {
+    const dialog = document.getElementById('cfCheckDialog');
+    const status = document.getElementById('cfCheckStatus');
+    const results = document.getElementById('cfCheckResults');
+    const close = document.getElementById('cfCheckClose');
+    let controller;
+
+    document.getElementById('cfCheckBtn').addEventListener('click', async () => {
+        const selected = getSelectedDomains();
+        const domains = selected.length ? selected : currentFilteredDomains.map(record => record.domain);
+        if (!domains.length) {
+            showAlert('当前没有可检查的域名。');
+            return;
+        }
+
+        controller = new AbortController();
+        dialog.showModal();
+        results.replaceChildren();
+        close.textContent = '取消检查';
+        status.textContent = \`正在读取官方 PSL，将检查 \${domains.length} 个\${selected.length ? '已勾选' : '筛选结果中的'}域名…\`;
         try {
-            const response = await fetch(\`\${DOMAINS_API}?createOnly=1\`, {
-                method: 'POST',
-                signal: AbortSignal.timeout(15000),
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    domain: row.domain,
-                    expirationDate: row.expirationDate,
-                    registrationDate: row.registrationDate || '',
-                    system: row.system.trim(),
-                    systemURL: batchWebURL(row.systemURL),
-                }),
+            const check = await precheckCloudflare(domains, controller.signal, (done, total) => {
+                status.textContent = \`正在查询 DNS，已检查 \${done} / \${total} 个候选域名。\`;
             });
-            if (response.status === 409) row.status = 'existing';
-            else if (response.ok && (await response.json()).success === true) row.status = 'saved';
-            else row.status = 'failed';
-        } catch {
-            row.status = 'failed';
+            renderCfCheckResults(results, check.results);
+            status.textContent = \`已检查 \${check.results.length} 个域名。PSL 版本 \${check.version || '未提供'}\`;
+        } catch (error) {
+            status.textContent = controller.signal.aborted ? '已取消检查。' : error.message || '检查失败，请重试。';
+        } finally {
+            controller = undefined;
+            close.textContent = '关闭';
         }
-    }
-}
+    });
 
-function initBatchAdd() {
-    const get = id => document.getElementById(id);
-    const dialog = get('batchAddDialog');
-    const input = get('batchDomainInput');
-    const preview = get('batchPreviewBtn');
-    const save = get('batchSaveBtn');
-    const close = get('batchCloseBtn');
-    const results = get('batchResults');
-    const tools = get('batchRegistrarTools');
-    const status = get('batchStatus');
-    const fields = [['registrationDate', '注册日', 'date'], ['expirationDate', '到期日', 'date'],
-        ['system', '注册商', 'text'], ['systemURL', '注册商网址', 'url']];
-    let rows = [];
-    let busy = false;
-    let lookupController;
-
-    function updateSave() {
-        const ready = rows.filter(canSaveBatchDomain).length;
-        save.disabled = busy || !ready;
-        save.textContent = ready ? \`保存 \${ready} 个域名\` : '保存可添加域名';
-    }
-
-    function renderRows() {
-        const table = document.createElement('table');
-        const header = table.createTHead().insertRow();
-        for (const label of ['域名', ...fields.map(field => field[1]), '状态']) {
-            const heading = document.createElement('th');
-            heading.scope = 'col';
-            heading.textContent = label;
-            header.append(heading);
-        }
-        const body = table.createTBody();
-        const editable = rows.filter(row => ['ready', 'manual', 'failed'].includes(row.status));
-
-        for (const row of rows) {
-            const tr = body.insertRow();
-            tr.insertCell().textContent = row.domain;
-            const editableRow = ['ready', 'manual', 'failed'].includes(row.status);
-            for (const [key, label, type] of fields) {
-                const cell = tr.insertCell();
-                if (!editableRow) continue;
-                const field = document.createElement('input');
-                field.type = type;
-                field.value = row[key] || '';
-                field.setAttribute('aria-label', \`\${row.domain} \${label}\`);
-                field.addEventListener('input', () => {
-                    row[key] = field.value.trim();
-                    state.textContent = canSaveBatchDomain(row) ? '可保存' : '请补充或更正信息';
-                    updateSave();
-                });
-                cell.append(field);
-            }
-            const state = tr.insertCell();
-            state.textContent = { existing: '已存在，跳过', invalid: '域名格式无效', saved: '已保存',
-                failed: '保存失败，可重试', ready: '可保存' }[row.status] || row.message || '请补充信息';
-            if (['ready', 'manual'].includes(row.status)) {
-                state.textContent = canSaveBatchDomain(row) ? '可保存' : row.message || '请补充或更正信息';
-            }
-        }
-        results.replaceChildren(...(rows.length ? [table] : []));
-        tools.hidden = !editable.length;
-        get('batchRegistrars').replaceChildren(...[...new Set(editable.map(row => row.system).filter(Boolean))].map(name => {
-            const option = document.createElement('option');
-            option.value = name;
-            return option;
-        }));
-        updateSave();
-    }
-
-    function setBusy(value) {
-        busy = value;
-        input.disabled = preview.disabled = value;
-        close.disabled = value && !lookupController;
-        close.textContent = lookupController ? '取消查询' : '关闭';
-        results.inert = tools.inert = value;
-        updateSave();
-    }
-
-    get('batchAddBtn').addEventListener('click', () => dialog.showModal());
     close.addEventListener('click', () => {
-        if (lookupController) lookupController.abort();
+        if (controller) controller.abort();
         else dialog.close();
     });
     dialog.addEventListener('cancel', event => {
-        if (!busy) return;
-        event.preventDefault();
-        lookupController?.abort();
-    });
-    input.addEventListener('input', () => {
-        rows = [];
-        status.textContent = '';
-        renderRows();
-    });
-    preview.addEventListener('click', async () => {
-        if (!input.value.trim()) {
-            status.textContent = '请先粘贴域名清单。';
-            return;
-        }
-        lookupController = new AbortController();
-        setBusy(true);
-        try {
-            rows = await previewBatchDomains(input.value, (index, total) => {
-                status.textContent = \`已检查 \${index} / \${total}，正在查询…\`;
-            }, lookupController.signal);
-            status.textContent = \`已检查 \${rows.length} 个域名。请核对信息后保存。\`;
-            renderRows();
-        } catch (error) {
-            status.textContent = lookupController.signal.aborted ? '已取消查询。' : error.message || '查询失败，请重试。';
-        } finally {
-            lookupController = undefined;
-            setBusy(false);
+        if (controller) {
+            event.preventDefault();
+            controller.abort();
         }
     });
-    get('batchApplyURL').addEventListener('click', () => {
-        const name = get('batchRegistrar').value.trim().toLowerCase();
-        const url = batchWebURL(get('batchRegistrarURL').value.trim());
-        if (!name || !url) {
-            status.textContent = '请填写注册商名称和有效的 HTTP 或 HTTPS 网址。';
-            return;
+}
+
+function renderCfCheckResults(container, results) {
+    const labels = {
+        candidate: '符合初筛条件', 'not-apex': 'PSL 未识别为独立根域名', 'unknown-suffix': '未匹配 PSL 后缀',
+        'dns-missing': '缺少 NS 或 SOA', 'dns-error': 'DNS 查询未完成', invalid: '域名格式无效',
+    };
+    const table = document.createElement('table');
+    const headings = table.createTHead().insertRow();
+    for (const title of ['域名', '匹配后缀', 'PSL 识别的根域名', 'NS / SOA', '预检结果']) {
+        const th = document.createElement('th');
+        th.scope = 'col';
+        th.textContent = title;
+        headings.append(th);
+    }
+    const body = table.createTBody();
+    const dns = value => value === true ? '有' : value === false ? '无' : '—';
+    for (const item of results) {
+        const row = body.insertRow();
+        for (const value of [item.domain, item.suffix || '—', item.apex || '—', \`\${dns(item.hasNS)} / \${dns(item.hasSOA)}\`, labels[item.status]]) {
+            row.insertCell().textContent = value;
         }
-        const matches = rows.filter(row => ['ready', 'manual', 'failed'].includes(row.status)
-            && row.system?.trim().toLowerCase() === name);
-        for (const row of matches) row.systemURL = url;
-        status.textContent = \`已更新 \${matches.length} 个域名的续费入口。\`;
-        renderRows();
-    });
-    save.addEventListener('click', async () => {
-        setBusy(true);
-        try {
-            await saveBatchDomains(rows, (index, total) => { status.textContent = \`正在保存 \${index} / \${total}\`; });
-            const saved = rows.filter(row => row.status === 'saved').length;
-            const failed = rows.filter(row => row.status === 'failed').length;
-            status.textContent = \`本清单已保存 \${saved} 个域名\${failed ? \`，\${failed} 个保存失败，可重试\` : ''}。\`;
-            renderRows();
-            if (saved) await fetchDomains();
-        } finally {
-            setBusy(false);
-        }
-    });
+    }
+    container.replaceChildren(table);
 }
 
 // 05-filters.js — 分组、搜索过滤、状态筛选
@@ -1347,6 +1393,7 @@ function applyFiltersAndSearch() {
     const commonFilters = (domain) => {
         // 分组过滤
         const domainGroups = parseGroups(domain.groups);
+        if (domainGroups.some(group => currentExcludedGroups.has(group))) return false;
         const domainLevel = getDomainLevel(domain.domain);
         let groupMatch = true;
 
@@ -1391,6 +1438,23 @@ function applyFiltersAndSearch() {
     });
 
     renderDomainCards();
+}
+
+function handleExcludedGroupChange(event) {
+    const { type, value, checked } = event.target;
+    if (type !== 'checkbox') return;
+    if (checked) currentExcludedGroups.add(value);
+    else currentExcludedGroups.delete(value);
+    updateExcludedGroupControls();
+    currentPage = 1;
+    applyFiltersAndSearch();
+}
+
+function clearExcludedGroups() {
+    currentExcludedGroups.clear();
+    renderGroupTabs();
+    currentPage = 1;
+    applyFiltersAndSearch();
 }
 
 // 处理概览卡片点击事件
@@ -1457,22 +1521,39 @@ window.addEventListener('load', async () => {
     if (IS_ADMIN) {
         // 管理模式：绑定管理按钮事件
         document.getElementById('addDomainBtn').addEventListener('click', () => openDomainForm());
-        initBatchAdd();
-        document.getElementById('exportDataBtn').addEventListener('click', exportData);
-        document.getElementById('importDataBtn').addEventListener('click', importData);
-
-        // 全选按钮：勾选/取消当前页面所有可见卡片
-        document.getElementById('selectAllBtn').addEventListener('click', () => {
-            const checkboxes = document.querySelectorAll('#domainList .card-checkbox');
-            const allChecked = Array.from(checkboxes).every(cb => cb.checked);
-            checkboxes.forEach(cb => cb.checked = !allChecked);
+        initBatchGroupForm();
+        initCfCheck();
+        const excludedGroupFilter = document.getElementById('excludedGroupFilter');
+        const moreActions = document.getElementById('adminMoreActions');
+        document.getElementById('excludedGroupOptions').addEventListener('change', handleExcludedGroupChange);
+        document.getElementById('clearExcludedGroups').addEventListener('click', clearExcludedGroups);
+        for (const menu of [excludedGroupFilter, moreActions]) {
+            document.addEventListener('click', event => {
+                if (menu.open && !menu.contains(event.target)) menu.open = false;
+            });
+            menu.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || !menu.open) return;
+                event.preventDefault();
+                menu.open = false;
+                menu.querySelector('summary').focus();
+            });
+        }
+        document.getElementById('exportDataBtn').addEventListener('click', () => {
+            moreActions.open = false;
+            exportData();
+        });
+        document.getElementById('importDataBtn').addEventListener('click', () => {
+            moreActions.open = false;
+            importData();
+        });
+        document.getElementById('selectAllBtn').addEventListener('click', toggleVisibleDomainSelection);
+        document.getElementById('domainList').addEventListener('change', event => {
+            if (event.target.classList.contains('card-checkbox')) updateDomainSelectionControls();
         });
 
         // 批量删除按钮
         document.getElementById('batchDeleteBtn').addEventListener('click', () => {
-            const checked = document.querySelectorAll('#domainList .card-checkbox:checked');
-            const domains = Array.from(checked).map(cb => cb.dataset.domain);
-            batchDeleteDomains(domains);
+            batchDeleteDomains(getSelectedDomains());
         });
 
         // 退出登录按钮

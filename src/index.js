@@ -12,6 +12,7 @@ import { getConfig } from './utils';
 import { HTML_TEMPLATE } from '../frontend/index';
 import { onRequest as configApi } from './api/config';
 import { onRequest as domainsApi } from './api/domains';
+import { checkDomainDns, getPublicSuffixList } from './api/cf-check';
 import { onRequest as whoisApi } from './api/whois';
 import { checkDomainsScheduled } from './cron';
 import { authenticate, handleLogin } from './auth';
@@ -111,6 +112,8 @@ export default {
             }
             const context = { request, env, ctx, next: () => {} };
             if (pathname === '/api/domains') { return domainsApi(context); }
+            if (pathname === '/api/cf-check/psl') return getPublicSuffixList(context);
+            if (pathname === '/api/cf-check/dns') return checkDomainDns(context);
             return new Response('API Not Found', { status: 404 });
         }
 

@@ -117,6 +117,28 @@ async function renewDomain(domain, duration, unit) {
     }
 }
 
+async function batchAddDomainGroup(domains, group) {
+    const response = await fetch(`${DOMAINS_API}?action=addGroup`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domains, group }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !Array.isArray(result?.updated) || !Array.isArray(result?.failed)) {
+        throw new Error(result?.error || '分组保存失败，请检查登录状态后重试。');
+    }
+
+    if (result.updated.length > 0) {
+        const savedGroups = new Map(result.updated.map(record => [record.domain, record.groups]));
+        for (const record of allDomains) {
+            if (savedGroups.has(record.domain)) record.groups = savedGroups.get(record.domain);
+        }
+        renderGroupTabs();
+        applyFiltersAndSearch();
+    }
+    return result;
+}
+
 // 批量删除选中的域名
 async function batchDeleteDomains(domains) {
     if (!domains || domains.length === 0) {
@@ -221,8 +243,9 @@ async function submitDomainForm(e) {
     }
     
     const isPrimary = isPrimaryDomain(domainValue);
+    const originalDomain = document.getElementById('editOriginalDomain').value;
     let newDomainData = {
-        originalDomain: document.getElementById('editOriginalDomain').value || domainValue,
+        originalDomain: originalDomain || domainValue,
         domain: domainValue,
         registrationDate: document.getElementById('registrationDate').value,
         expirationDate: document.getElementById('expirationDate').value,
@@ -242,7 +265,7 @@ async function submitDomainForm(e) {
     }
 
     try {
-        const response = await fetch(DOMAINS_API, {
+        const response = await fetch(originalDomain ? DOMAINS_API : `${DOMAINS_API}?createOnly=1`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(newDomainData),
@@ -255,8 +278,8 @@ async function submitDomainForm(e) {
         }
         
         if (response.status === 409) { throw new Error('域名已存在，请勿重复添加'); }
-        if (response.status === 422) { throw new Error(responseData.error || '信息不完整，请检查必填项'); }
-        if (!response.ok) { throw new Error(responseData.error || response.statusText || '保存失败'); }
+        if (response.status === 422) { throw new Error(responseData?.error || '信息不完整，请检查必填项'); }
+        if (!response.ok || responseData?.success !== true) { throw new Error(responseData?.error || '保存失败，请检查登录状态后重试。'); }
         
         modal.style.display = 'none';
         showSuccess(`域名 ${newDomainData.domain} 保存成功！`);
